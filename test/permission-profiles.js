@@ -88,6 +88,7 @@ async function main() {
   let rpc;
   let toolHook;
   let generations = 0;
+  let pendingPermissions = [];
   let generate = async () => { generations += 1; return { data: { text: '{"decision":"allow","reason":"Requested local inspection."}' } }; };
   const sessions = {
     ses_root: { id: 'ses_root', agent: 'build', location: { directory: cwd } },
@@ -104,6 +105,7 @@ async function main() {
     experimental: { generate: { text: (...args) => generate(...args) } },
     permission: {
       hook: async (name, callback) => { assert.equal(name, 'evaluate'); hook = callback; return { dispose() {} }; },
+      list: async () => ({ data: pendingPermissions }),
       assert: async (input) => {
         const event = { ...input, effect: 'allow' };
         await hook(event);
@@ -234,6 +236,27 @@ async function main() {
   await hook({ ...smartEvent, effect: 'allow' });
   assert.equal(generations, 1, 'explicit asks must not be auto-reviewed');
   await rpc.configure({ ...config, selected: 'workspace', newActions: 'smart' });
+  const askResult = { data: { text: '{"decision":"ask","reason":"Confirm this operation."}' } };
+  generate = async () => { generations += 1; return askResult; };
+  const confirmation = { ...smartEvent, effect: 'allow', id: 'per_ask' };
+  await hook(confirmation);
+  assert.equal(confirmation.effect, 'ask');
+  assert.equal(confirmation.message, 'VS Code permissions: ask — Confirm this operation.');
+  assert.equal((await rpc.reviews({ sessionID: 'ses_root' })).reviews.at(-1).status, 'ask');
+  pendingPermissions = [confirmation];
+  const described = await rpc.describe({ sessionID: 'ses_root', toolCallId: 'call_smart', permissionId: confirmation.id });
+  assert.equal(described.reason, 'Confirm this operation.', JSON.stringify(described.error));
+  pendingPermissions = [];
+  const hardDeny = { ...smartEvent, effect: 'deny' };
+  await hook(hardDeny);
+  assert.equal(hardDeny.effect, 'deny');
+  assert.equal(generations, 2, 'a hard deny does not call the classifier');
+  await rpc.configure({ ...config, layers: [layer('Host', 'workspace', [rule('shell', '*', 'deny')])] });
+  const profileDeny = { ...smartEvent, effect: 'allow' };
+  await hook(profileDeny);
+  assert.equal(profileDeny.effect, 'deny');
+  assert.equal(generations, 2, 'a profile deny does not call the classifier');
+  await rpc.configure({ ...config, layers: [] });
   let started;
   let finish;
   const startedPromise = new Promise((resolve) => { started = resolve; });
@@ -243,7 +266,7 @@ async function main() {
   await startedPromise;
   assert.equal((await rpc.reviews({ sessionID: 'ses_root' })).reviews.at(-1).status, 'reviewing');
   await rpc.configure({ ...config, selected: 'read-only' });
-  finish({ data: { text: '{"decision":"allow","reason":"OK"}' } });
+  finish(askResult);
   await pending;
   assert.equal(pendingEvent.effect, 'deny', 'stale decisions cannot widen the new policy');
   assert.match(pendingEvent.message, /changed during Smart review/);

@@ -60,9 +60,10 @@ Only unmatched actions are reviewed. Explicit asks and denies from profile layer
 still win, including across inherited parent profiles. Smart never automatically
 turns a configured profile-layer ask into an allow.
 
-The extension creates `<OpenCode config>/agents/permission-classifier.md` once,
-from the bundled template. Existing agent files are never overwritten. You can
-edit its instructions offline and optionally set a `model` in its frontmatter.
+The extension installs `<OpenCode config>/agents/permission-classifier.md` from the
+bundled template and upgrades the unmodified legacy template to support `ask`.
+If you customized the file, it stays unchanged; update its instructions to opt in
+to `ask`. You can optionally set a `model` in its frontmatter.
 Without an agent model, review uses the session model, then the server default.
 The stateless generation API uses this agent's instructions and model, not its
 other generation tuning fields. It has no tools and creates no child session.
@@ -71,13 +72,15 @@ The classifier receives the complete proposed action/resources and available too
 arguments, plus up to four recent user text messages and four size-bounded tool
 records (for example, previously read script contents). Omitted optional tool
 records are explicitly marked as omitted. It returns JSON with
-`decision: allow | deny` and `reason`. Oversized evidence, missing instructions,
-invalid output, provider failure, and timeout all block the operation. The timeout
-defaults to 30 seconds (`opencodeSessions.smartTimeoutSeconds`, 5–120). An allow
+`decision: allow | ask | deny` and `reason`. `ask` opens the ordinary permission
+prompt for an understood operation that still needs the user's approval. Unclear
+operations should be narrowed, not approved blindly. Oversized evidence, missing
+instructions, invalid output, provider failure, and timeout all block the operation. The timeout
+defaults to 30 seconds (`opencodeSessions.smartTimeoutSeconds`, 5–120). An allow or ask
 is discarded if the permission snapshot changes while review is running.
 
-Reviewing/Allowed/Blocked cards appear in the chat, including the reason and model
-in a tooltip. Recent reviews are held in server memory, not written to transcript
+Smart review cards show the outcome and reason, with the model in a tooltip.
+Recent reviews are held in server memory, not written to transcript
 or disk; plugin reload clears them. The generation API does not return usage, so
 classifier token usage is not included in the session footer. Smart adds a model
 call, not an OS sandbox or a change to the main agent's prompt.

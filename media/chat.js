@@ -3755,7 +3755,7 @@ ${after}`);
           card.setAttribute("role", "status");
           card.dataset.status = review.status;
           card.replaceChildren();
-          const status = { reviewing: "Reviewing", allow: "Allowed", deny: "Blocked" }[review.status] || "Blocked";
+          const status = { reviewing: "Reviewing", allow: "Allowed", ask: "Confirmation requested", deny: "Blocked" }[review.status] || "Blocked";
           card.appendChild(
             el(
               "div",

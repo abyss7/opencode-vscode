@@ -10,6 +10,7 @@ const { createManager, resolveBase } = require('./session-temp.cjs');
 const { createObserver } = require('./progress.cjs');
 const { createBridge, result: rpcResult, failure } = require('./bridge.cjs');
 const { classify, CLASSIFIER } = require('./classifier.cjs');
+const SMART_ASK_PREFIX = 'VS Code permissions: ask — ';
 const { randomUUID, createHash } = require('node:crypto');
 
 async function setup(ctx, contract, directory, configDirectory = path.resolve(__dirname, '../..')) {
@@ -139,7 +140,9 @@ async function setup(ctx, contract, directory, configDirectory = path.resolve(__
     return { request, states, state, details: {
       permissionId: request.id, revision, owner: bridge.id, profile: state.selected, profileLabel: profile.label,
       action: request.action, resources: request.resources,
-      reason: decision.reason || request.message || 'OpenCode requested confirmation.',
+      reason: decision.effect === 'smart' && request.message?.startsWith(SMART_ASK_PREFIX)
+        ? request.message.slice(SMART_ASK_PREFIX.length)
+        : decision.reason || request.message || 'OpenCode requested confirmation.',
       choices: project.choices(request, state.cwd), rulesFile: project.filename(state.cwd),
     } };
   };
@@ -201,10 +204,13 @@ async function setup(ctx, contract, directory, configDirectory = path.resolve(__
         effect = result.effect;
         reason = result.reason;
         review.model = result.model;
-        // A decision cannot authorize a snapshot that changed during generation.
-        if (effect === 'allow' && JSON.stringify(await ancestors(event.sessionID)) !== JSON.stringify(states)) {
-          effect = 'deny';
-          reason = 'Permission settings changed during Smart review; please retry.';
+        // Neither automatic nor manual approval may proceed on a stale snapshot.
+        if (effect !== 'deny') {
+          const current = await ancestors(event.sessionID);
+          if (JSON.stringify(current) !== JSON.stringify(states) || decisionFor(current, event).effect !== 'smart') {
+            effect = 'deny';
+            reason = 'Permission settings changed during Smart review; please retry.';
+          }
         }
       } catch {
         effect = 'deny';

@@ -60,9 +60,13 @@ async function main() {
   assert.match(invocation.prompt, /inspected-module-source/);
   assert.doesNotMatch(invocation.prompt, /pending-shell-input|pending-stream-input/);
   ctx.session.context = context;
+  response = '{"decision":"ask","reason":"Confirm publishing the current branch."}';
+  assert.equal((await classify(ctx, request)).effect, 'ask');
+  assert.match(invocation.prompt, /"decision":"allow"\|"ask"\|"deny"/);
   response = '{"decision":"deny","reason":"Not authorized."}';
   assert.equal((await classify(ctx, request)).effect, 'deny');
   for (const invalid of ['allow', '{"decision":"permit","reason":"OK"}', '{"decision":"allow"}',
+    '{"decision":"ask","reason":" "}',
     '{"decision":"allow","reason":"OK","command":"run me"}']) {
     response = invalid;
     assert.equal((await classify(ctx, request)).effect, 'deny', 'malformed answers fail closed');

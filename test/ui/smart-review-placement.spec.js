@@ -39,6 +39,9 @@ test('reviews arriving before tools move to the correct call and update in place
   await tool(chat, 'second', { status: 'in_progress' });
   await expect(entry(page, 'second').locator('.smart-review')).toHaveCount(1);
   await expect(page.locator('.smart-review-history')).toHaveCount(0);
+  await sendReviews(chat, review('review', 'second', { status: 'ask', reason: 'Confirm this operation.' }));
+  await expect(entry(page, 'second').locator('.smart-review')).toContainText('Confirmation requested');
+  await expect(entry(page, 'second').locator('.smart-review')).toContainText('Confirm this operation.');
   await sendReviews(chat, review('review', 'second', { status: 'deny', reason: 'Permission was denied.' }));
   await chat.update({ sessionUpdate: 'tool_call_update', toolCallId: 'second', status: 'failed',
     content: [{ type: 'content', content: { type: 'text', text: 'Permission denied' } }] });

@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const LEGACY_CLASSIFIER_SHA256 = 'b030cb9a5cd9005c83ed08b2a181bfad022c86c1ef03dc3ad2b9b2d435e741cc';
 const { resolveGlobalConfigDir } = require('./opencode-config');
 const { compileLayers, VERSION } = require('./permission-profiles');
 const project = require('./permission-project');
@@ -44,10 +45,17 @@ class PermissionService {
     const config = await resolveGlobalConfigDir({ command: this.command });
     const agents = path.join(config, 'agents');
     await fs.mkdir(agents, { recursive: true });
-    // This becomes a user-owned instruction file: never replace an existing agent.
+    // Upgrade only the byte-identical old template; local prompts/model overrides are user-owned.
     const classifier = await fs.readFile(path.join(__dirname, '../agents/permission-classifier.md'), 'utf8');
-    await fs.writeFile(path.join(agents, 'permission-classifier.md'), classifier, { flag: 'wx' }).catch((error) => {
+    const agentFile = path.join(agents, 'permission-classifier.md');
+    await fs.writeFile(agentFile, classifier, { flag: 'wx' }).catch(async (error) => {
       if (error.code !== 'EEXIST') throw error;
+      const stat = await fs.lstat(agentFile);
+      if (!stat.isFile()) return; // Leave symlinked or otherwise managed policies alone.
+      const previous = await fs.readFile(agentFile);
+      if (crypto.createHash('sha256').update(previous).digest('hex') === LEGACY_CLASSIFIER_SHA256) {
+        await fs.writeFile(agentFile, classifier);
+      }
     });
     const target = path.join(config, 'plugins', 'vscode-permission-profiles');
     await fs.mkdir(target, { recursive: true });
