@@ -139,6 +139,13 @@ node scripts/package.js
 The script packages a staging copy with the runtime model and agent lists removed, so
 the release never carries the author's provider catalogue.
 
+For a development build versioned by commit (rebuildable as HEAD moves):
+
+```bash
+node scripts/package.js --dev   # opencode-sessions-<version>-dev.<sha>[.dirty].vsix
+code --install-extension opencode-sessions-<version>-dev.<sha>[.dirty].vsix --force
+```
+
 ## Settings
 
 OpenCode settings use the normal VS Code Settings editor. Open **Settings**, search for

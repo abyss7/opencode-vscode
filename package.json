@@ -798,6 +798,8 @@
     "check": "node scripts/check.js",
     "generate": "node scripts/generate-configuration.js",
     "build:ui": "node scripts/build-ui.js",
+    "package": "node scripts/package.js",
+    "package:dev": "node scripts/package.js --dev",
     "test:ui": "playwright test --config=test/ui/playwright.config.js",
     "test": "node test/usage.js && node test/balance.js && node test/file-links.js && node test/turn-stats.js && node test/jsonc.js && node test/opencode-config.js && node test/opencode-settings.js && node test/opencode-sync.js && node test/model-defaults.js && node test/model-controls.js && node test/folders.js && node test/groups.js && node test/open-file.js && node test/slash.js && node test/webview-architecture.js && node test/acp.js && node test/child-updates.js && node test/client-context.js && node test/diff-documents.js && node test/native-diffs.js && node test/artifacts.js && node test/archive-service.js && node test/attention.js && node test/background-runs.js && node test/command-progress.js && node test/empty-session-close.js && node test/permission-classifier.js && node test/permission-profiles.js && node test/permission-project.js && node test/plan-documents.js && node test/session-client.js && node test/session-continuation.js && node test/session-defaults.js && node test/session-editor.js && node test/session-model-defaults.js && node test/session-resend.js && node test/session-status.js && node test/session-temp.js"
   },

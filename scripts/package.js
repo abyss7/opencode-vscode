@@ -6,7 +6,11 @@
  * The staging copy keeps the packaged file set identical to what `<root>` and
  * `.vscodeignore` describe, without the checkout's build artifacts.
  *
- * Usage: node scripts/package.js
+ * Usage: node scripts/package.js [--dev]
+ *
+ * `--dev` suffixes the version with the HEAD commit (and `.dirty` when the
+ * working tree has uncommitted changes), so development builds can be
+ * reinstalled alongside releases without version clashes.
  */
 
 const { execFileSync } = require('node:child_process');
@@ -52,12 +56,29 @@ function copyTree(source, target, patterns) {
   }
 }
 
+function gitOutput(args) {
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+}
+
+function devVersion(baseVersion) {
+  const sha = gitOutput(['rev-parse', '--short', 'HEAD']);
+  const dirty = gitOutput(['status', '--porcelain']).length > 0;
+  return `${baseVersion}-dev.${sha}${dirty ? '.dirty' : ''}`;
+}
+
 function main() {
+  const dev = process.argv.includes('--dev');
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-vsix-'));
   try {
     copyTree(ROOT, staging, readExclusions());
     const packageFile = path.join(staging, 'package.json');
-    const { version } = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(packageFile, 'utf8'));
+    let version = pkg.version;
+    if (dev) {
+      version = devVersion(version);
+      pkg.version = version;
+      fs.writeFileSync(packageFile, `${JSON.stringify(pkg, null, 2)}\n`);
+    }
     const output = path.join(ROOT, `opencode-sessions-${version}.vsix`);
     fs.rmSync(output, { force: true });
     execFileSync('npx', ['--yes', '@vscode/vsce@3', 'package', '--out', output], {
