@@ -300,6 +300,12 @@ node scripts/generate-configuration.js
 - For DeepSeek models the account balance is read from `GET https://api.deepseek.com/user/balance`
   with the credential stored by OpenCode (`opencode auth export deepseek`) and shown after the
   cost. Other providers need their own balance source.
+- GLM Coding Plan models (the `zai-coding-plan` provider) bill as a subscription: plan usage
+  windows are read from `GET https://api.z.ai/api/monitor/usage/quota/limit` with the credential
+  stored by OpenCode (`opencode auth export zai-coding-plan`) and rendered as `time ↻ percent`
+  pairs per rolling window, e.g. `1h 47m ↻ 22% · 4d 12h ↻ 13%`; the tooltip carries the credit
+  or token quota behind each percent. When the fetch fails, the line falls back to the plain
+  plan label with a link to the provider usage page.
 - Image attachments use the native prompt API. The selected model must accept image input.
 
 ## Commands and skills
@@ -307,12 +313,6 @@ node scripts/generate-configuration.js
 - Typing `/` at the start of the composer suggests only slash commands; `@` suggests only skills,
   including mentions within a message. Other prefixes do not open these lists.
 - Commands come from `GET /api/command`.
-- GLM Coding Plan models (the `zai-coding-plan` provider) bill as a subscription: plan usage
-  windows are read from `GET https://api.z.ai/api/monitor/usage/quota/limit` with the credential
-  stored by OpenCode (`opencode auth export zai-coding-plan`) and rendered as `time ↻ percent`
-  pairs per rolling window, e.g. `1h 47m ↻ 22% · 4d 12h ↻ 13%`; the tooltip carries the credit
-  or token quota behind each percent. When the fetch fails, the line falls back to the plain
-  plan label with a link to the provider usage page.
 - Skills come from `GET /api/skill` scoped to the workspace directory; they are inserted as
   `@skill-id` mentions, which OpenCode resolves into a skill load.
 - Selecting an entry inserts `/name ` or `@skill-id `; arrow keys move the selection, `Enter` or
