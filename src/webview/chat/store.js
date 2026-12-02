@@ -847,7 +847,13 @@ function createChatStore({ initialViewport = null, initialSubmissions = [] } = {
       case 'session': {
         const previousId = state.sessionId;
         state.sessionId = message.sessionId || null;
-        if (message.cwd) state.cwd = message.cwd;
+        // Step rows name files relative to the session directory. The first
+        // history snapshot can arrive before this message, so rows drawn
+        // without the directory (or under another one) are captioned again.
+        if (message.cwd && message.cwd !== state.cwd) {
+          state.cwd = message.cwd;
+          tx.ops.push({ type: 'refreshToolRows' });
+        }
         if (previousId && previousId !== state.sessionId) {
           state.smartReviews.clear();
           tx.ops.push({ type: 'clearSmartReviews' });

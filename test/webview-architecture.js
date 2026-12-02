@@ -29,6 +29,9 @@ const {
   summarizeTools,
   scanThoughtCaption,
   permissionPatchOperations,
+  describeToolStep,
+  commandSkeleton,
+  commandHintCandidates,
 } = require('../src/webview/chat/tool-metadata');
 
 // 1. Pure store lifecycle: session -> prompt send -> native snapshot -> turnEnd
@@ -50,6 +53,9 @@ const {
     'in-flight sending submission from a reloaded webview becomes unconfirmed');
   assert.equal(sessionTx.dirty.saveSession, true);
   assert.equal(sessionTx.dirty.saveSubmissions, true);
+  // The directory just became known: rows already drawn from a snapshot that
+  // arrived earlier are captioned again, relative to it.
+  assert.ok(sessionTx.ops.some((op) => op.type === 'refreshToolRows'));
 
   store.ingestHostMessage({ type: 'capabilities', transport: 'server', images: true });
   store.ingestHostMessage({ type: 'status', state: 'ready' });
@@ -146,6 +152,80 @@ const {
   );
   assert.deepEqual(summary.metrics, ['Read 1 file']);
   assert.deepEqual(summary.statusMetrics, ['1 running']);
+
+  // A step row is captioned by what the tool does: imperative, with no count
+  // and no outcome, from its first update to its last.
+  const step = (name, kind, rawInput, statusValue = 'completed', extra = {}) =>
+    describeToolStep({ kind, statusValue, activity: { name, kind, rawInput, ...extra } }, '/w');
+  const command = 'npm run check 2>&1 | tail -5 && echo ok';
+  const run = step('shell', 'execute', { command });
+  assert.deepEqual(run, {
+    label: 'Run command',
+    hints: [command, 'npm ... | tail ... && echo ...'],
+    title: command,
+  });
+  assert.deepEqual(step('shell', 'execute', { command }, 'in_progress'), run);
+  assert.deepEqual(step('shell', 'execute', { command, description: 'Check the UI' }).title, `Check the UI\n${command}`);
+  assert.deepEqual(step('read', 'read', { filePath: '/w/src/a.js' }), {
+    label: 'Read file', hints: ['src/a.js'], title: '/w/src/a.js',
+  });
+  assert.deepEqual(step('read', 'read', { filePath: '/etc/hosts' }).hints, ['/etc/hosts']);
+  assert.deepEqual(step('write', 'edit', { filePath: '/w/new.js', content: 'x' }).label, 'Write file');
+  assert.deepEqual(
+    step('edit', 'edit', { filePath: '/w/a.js' }, 'completed', {
+      content: [{ type: 'diff', path: '/w/a.js' }, { type: 'diff', path: '/w/c.js' }],
+    }),
+    { label: 'Edit files', hints: ['a.js, c.js'], title: '/w/a.js\n/w/c.js' }
+  );
+  assert.deepEqual(
+    step('patch', 'edit', { patchText: '*** Begin Patch\n*** Update File: src/a.js\n*** Move to: src/b.js\n@@\n-x\n+y\n*** End Patch' }),
+    { label: 'Edit file', hints: ['src/a.js'], title: 'src/a.js → src/b.js' }
+  );
+  // Searches, web lookups and todo lists are not file reads or edits.
+  assert.deepEqual(step('glob', 'read', { pattern: '*.js', path: '/w/src' }).hints, ['*.js in src']);
+  assert.equal(step('grep', 'read', { pattern: 'TODO' }).label, 'Search text');
+  assert.deepEqual([step('websearch', 'fetch', { query: 'x' }).label, step('webfetch', 'fetch', { url: 'https://a.b' }).label],
+    ['Search web', 'Fetch URL']);
+  assert.deepEqual(step('todowrite', 'edit', { todos: [{ status: 'completed' }, { status: 'pending' }] }).hints, ['1 of 2 done']);
+  assert.deepEqual(step('todoread', 'read', {}), { label: 'Read todos', hints: [], title: '' });
+  assert.deepEqual([step('list', 'other', {}).label, step('question', 'other', {}).label, step('skill', 'other', {}).label],
+    ['List directory', 'Ask question', 'Load skill']);
+  // A tool outside the list is never guessed from its kind.
+  assert.deepEqual(step('github__search_issues', 'fetch', { query: 'auth' }).label, 'Run tool');
+  assert.deepEqual(step('github__search_issues', 'fetch', { query: 'auth' }).hints, ['github__search_issues']);
+  // Without a tool name (permission cards, older histories) the kind decides.
+  assert.deepEqual(step(undefined, 'read', { path: '/w/src/a.js' }), {
+    label: 'Read file', hints: ['src/a.js'], title: '/w/src/a.js',
+  });
+  assert.equal(step(undefined, 'other', {}).label, 'Run tool');
+  assert.deepEqual(
+    describeToolStep({ subagent: true, kind: 'sub-agent', activity: { rawInput: { description: 'Review the diff', prompt: '…' } } }, '/w'),
+    { label: 'Run sub-agent', hints: ['Review the diff'], title: '' }
+  );
+
+  // A command is offered whole only as a single line; its skeleton keeps the
+  // reserved words, drops wrappers' flags and stops at a heredoc.
+  assert.deepEqual(commandHintCandidates('pwd'), ['pwd']);
+  assert.deepEqual(commandHintCandidates('ls -la\n'), ['ls -la', 'ls ...']);
+  assert.deepEqual(commandHintCandidates('echo a\necho b'), ['echo ...; echo ...']);
+  assert.equal(commandSkeleton('for f in *.js; do node "$f"; done'), 'for ...; do node ...; done');
+  assert.equal(commandSkeleton('FOO=1 sudo -E npm test'), 'sudo npm ...');
+  assert.equal(commandSkeleton('git commit -m "a && b"'), 'git ...');
+  assert.equal(commandSkeleton("cat > out.txt <<'EOF'\nbody\nEOF\necho done"), 'cat ... <<…');
+  assert.equal(commandSkeleton('cd src && \\\n  npm test'), 'cd ... && npm ...');
+
+  // Only a new directory re-captions the rows; a repeated announcement or one
+  // without a directory leaves them alone.
+  {
+    const announced = createChatStore();
+    announced.ingestHostMessage({ type: 'session', sessionId: 'ses_dir', cwd: '/w' });
+    const repeats = [
+      { type: 'session', sessionId: 'ses_dir', cwd: '/w' },
+      { type: 'session', sessionId: 'ses_dir' },
+    ].map((message) => announced.ingestHostMessage(message).ops.some((op) => op.type === 'refreshToolRows'));
+    assert.deepEqual(repeats, [false, false]);
+    assert.equal(announced.state.cwd, '/w');
+  }
 
   const thought = { text: '```md\n# Ignored\n```\n## Inspecting scroll anchors\n', captionOffset: 0, captionFence: '', caption: '' };
   assert.equal(scanThoughtCaption(thought, false), 'Inspecting scroll anchors');

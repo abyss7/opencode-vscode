@@ -89,7 +89,8 @@ test('other calls and unfinished statuses stay distinct from successful actions'
   ]);
   await expect(summary(page)).not.toContainText(/Ran|Edited|Executed/);
   const queued = page.locator('.tool-group').filter({ has: page.locator('[data-tool-call-id="queued"]') });
-  await expect(queued.locator(':scope > summary > .kind')).toHaveText('1 tool call');
+  // An unfinished step is still named after what it does; the chip says it waits.
+  await expect(queued.locator(':scope > summary > .kind')).toHaveText('Run command');
   await expect(queued.locator(':scope > summary > .status')).toHaveText('pending');
   await chat.update({ sessionUpdate: 'tool_call_update', toolCallId: 'running', status: 'completed' });
   await expect(summary(page).locator('.step-metric')).toHaveText([

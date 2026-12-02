@@ -74,6 +74,9 @@ editor tab connected to the shared OpenCode server.
 - The composer shows context usage, cost, remaining budget, subscription plan windows, and
   reset time when available.
 - Consecutive tool calls and reasoning chunks are grouped under a single collapsible header.
+- Each tool call is captioned by what it does (`Run command`, `Read file`) from the moment it
+  starts, with the command or the file path beside it. A command that does not fit is reduced to
+  its skeleton (`npm ... | tail ... && echo ...`); the full text stays in the tooltip.
 - Reasoning, plans, and tool details are collapsed by default; permission prompts stay visible.
 - Model and mode switching (build/plan) via `session/set_config_option`.
 - Tabs are restored when the VS Code window reloads.

@@ -4,7 +4,14 @@ const { test, expect } = require('./fixture');
 const { ProgressParser, matchingAdapters } = require('../../src/command-progress');
 const card = (page, id) => page.locator('.tool-group').filter({ has: page.locator(`[data-tool-call-id="${id}"]`) });
 const tool = (chat, id, extra = {}) => chat.update({ sessionUpdate: 'tool_call', toolCallId: id,
-  kind: 'execute', title: 'shell', status: 'in_progress', rawInput: { command: 'echo before; ninja; echo after' }, ...extra });
+  name: 'shell', kind: 'execute', title: 'shell', status: 'in_progress',
+  rawInput: { command: 'echo before; ninja; echo after' }, ...extra });
+// The hint shows the whole command when it fits the row and its skeleton
+// otherwise, so which one appears depends on the width of the project.
+const wholeOrSkeleton = (command, skeleton) => async (locator) => {
+  await expect(locator).not.toBeEmpty();
+  expect([command, skeleton]).toContain((await locator.textContent()).trim());
+};
 const progress = (chat, id, text) => {
   const parser = new ProgressParser(matchingAdapters('ninja'));
   return chat.send({ type: 'commandProgress', items: [{ toolCallId: id, ...parser.feed(text) }] });
@@ -18,7 +25,7 @@ test('progress is a graphical inline addition, then the same command rejoins Ste
   await progress(chat, 'build', '\r\x1b[2K[847/1203] CXX very-long-filename.cpp');
   const build = card(page, 'build');
   await expect(page.locator('#messages > .progress-task')).toHaveCount(1);
-  await expect(build.locator('summary > .kind')).toHaveText('1 tool call');
+  await expect(build.locator('summary > .kind')).toHaveText('Run command');
   await expect(build.locator('summary > .name')).toBeHidden();
   await expect(build.getByRole('progressbar', { name: 'Ninja' })).toHaveAttribute('aria-valuenow', '847');
   await expect(build.locator('.command-progress-count')).toHaveText('847 / 1,203');
@@ -44,7 +51,8 @@ test('progress is a graphical inline addition, then the same command rejoins Ste
   await expect(build.getByRole('progressbar')).toHaveCount(0);
   await expect(build).toHaveAttribute('open', '');
   await expect(build.locator('.tool-row').filter({ hasText: 'OUT' })).toContainText('Build output');
-  await expect(build.locator('summary > .name')).toHaveText('shell');
+  await wholeOrSkeleton('echo before; ninja; echo after', 'echo ...; ninja ...; echo ...')(
+    build.locator('summary > .name'));
   // A delayed progress snapshot must not resurrect completed work.
   await progress(chat, 'build', '[1203/1203] done');
   await expect(page.locator('#messages > .progress-task')).toHaveCount(0);
@@ -125,5 +133,6 @@ test('Ninja source completion removes its bar while the outer background shell k
   await expect(page.locator('#messages > .background-task')).toHaveCount(1);
   await expect(pipeline.locator('summary > .status')).toHaveText('in background');
   await expect(pipeline.getByRole('button', { name: 'Stop background task' })).toBeEnabled();
-  await expect(pipeline.locator('summary > .name')).toHaveText('shell');
+  await wholeOrSkeleton('ninja >build.log 2>&1; head -c 1100 build.log; run-tests', 'ninja; head ...; run-tests')(
+    pipeline.locator('summary > .name'));
 });

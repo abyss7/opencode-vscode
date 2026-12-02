@@ -84,6 +84,8 @@ function toolUpdate(part) {
   return {
     sessionUpdate: 'tool_call_update',
     toolCallId: part.id,
+    // The server's tool name decides how the step row is captioned.
+    name: part.name,
     title: state.metadata?.title || part.name,
     kind: toolKind(part.name),
     status: state.status === 'error' ? 'failed' : state.status === 'completed' ? 'completed' : 'in_progress',

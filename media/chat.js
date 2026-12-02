@@ -568,6 +568,296 @@ ${after}`);
         const summary = toolActivityPurpose(update, card.kind, labelText, text);
         return { kind, text, summary };
       }
+      var TOOL_LABELS = {
+        shell: "Run command",
+        bash: "Run command",
+        read: "Read file",
+        edit: "Edit file",
+        patch: "Edit file",
+        multiedit: "Edit file",
+        write: "Write file",
+        glob: "Search files",
+        grep: "Search text",
+        list: "List directory",
+        webfetch: "Fetch URL",
+        websearch: "Search web",
+        todowrite: "Update todos",
+        todoread: "Read todos",
+        question: "Ask question",
+        skill: "Load skill",
+        lsp: "Run LSP"
+      };
+      var TOOL_HINTS = {
+        shell: "command",
+        bash: "command",
+        read: "files",
+        edit: "files",
+        patch: "files",
+        multiedit: "files",
+        write: "files",
+        glob: "pattern",
+        grep: "pattern",
+        list: "directory",
+        webfetch: "url",
+        websearch: "query",
+        todowrite: "todos",
+        todoread: "none",
+        question: "question",
+        skill: "skill",
+        lsp: "lsp"
+      };
+      var KIND_LABELS = {
+        execute: "Run command",
+        read: "Read file",
+        edit: "Edit file",
+        write: "Write file",
+        fetch: "Fetch URL"
+      };
+      var KIND_HINTS = {
+        execute: "command",
+        read: "files",
+        edit: "files",
+        write: "files",
+        fetch: "url"
+      };
+      var singleLine = (value) => typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+      function toolStepLabel(update) {
+        const name = singleLine(update && update.name).toLowerCase();
+        if (name) return TOOL_LABELS[name] || "Run tool";
+        return KIND_LABELS[update && update.kind] || "Run tool";
+      }
+      function displayPath(value, cwd = "") {
+        const text = singleLine(value);
+        const base = String(cwd || "").replace(/[\\/]+$/, "");
+        if (base && text.startsWith(`${base}/`)) return text.slice(base.length + 1);
+        if (base && text === base) return ".";
+        return text;
+      }
+      var SHELL_HEADS = /* @__PURE__ */ new Set(["for", "while", "until", "if", "elif", "case"]);
+      var SHELL_PREFIXES = /* @__PURE__ */ new Set(["then", "do", "else", "!", "{", "(", "time"]);
+      var SHELL_WRAPPERS = /* @__PURE__ */ new Set(["sudo", "doas", "env", "command", "exec", "nohup", "builtin"]);
+      var SHELL_JOINS = {
+        "&&": " && ",
+        "||": " || ",
+        "|&": " |& ",
+        "|": " | ",
+        "&": " & ",
+        ";": "; ",
+        ";;": ";; ",
+        "\n": "; "
+      };
+      var SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+      var SHELL_SEGMENT_LIMIT = 8;
+      var FULL_COMMAND_LIMIT = 400;
+      var TOOL_HINT_TOOLTIP_LIMIT = 600;
+      function splitShellSegments(command) {
+        const segments = [];
+        let current = "";
+        let quote = "";
+        let substituted = false;
+        let depth = 0;
+        const cut = (separator) => {
+          if (current.trim()) segments.push({ text: current.trim(), separator });
+          current = "";
+        };
+        for (let index = 0; index < command.length; index += 1) {
+          const char = command[index];
+          const next = command[index + 1];
+          if (quote) {
+            current += char;
+            if (char === "\\" && quote === '"' && next !== void 0) {
+              current += next;
+              index += 1;
+            } else if (char === quote) quote = "";
+          } else if (substituted) {
+            current += char;
+            if (char === "\\") {
+              current += next ?? "";
+              index += 1;
+            } else if (char === "`") substituted = false;
+          } else if (char === "\\") {
+            if (next === "\n") {
+              index += 1;
+              continue;
+            }
+            current += char;
+            if (next !== void 0) {
+              current += next;
+              index += 1;
+            }
+          } else if (char === "'" || char === '"') {
+            quote = char;
+            current += char;
+          } else if (char === "`") {
+            substituted = true;
+            current += char;
+          } else if (char === "$" && next === "(") {
+            depth += 1;
+            current += char + next;
+            index += 1;
+          } else if (depth > 0) {
+            if (char === ")") depth -= 1;
+            current += char;
+          } else {
+            const pair = command.slice(index, index + 2);
+            if (pair === "&&" || pair === "||" || pair === ";;" || pair === "|&") {
+              cut(pair);
+              index += 1;
+            } else if (char === "&" && command[index - 1] !== ">" && next !== ">") {
+              cut("&");
+            } else if (char === ";" || char === "|" || char === "\n") {
+              cut(char);
+            } else {
+              current += char;
+            }
+          }
+        }
+        cut("");
+        return segments;
+      }
+      function abbreviateSegment(text) {
+        const heredoc = /(?<!<)<<(?!<)/.exec(text);
+        const tokens = (heredoc ? text.slice(0, heredoc.index) : text).trim().split(/\s+/);
+        const ending = heredoc ? " <<\u2026" : "";
+        if (!tokens[0]) return heredoc ? "<<\u2026" : "";
+        if (SHELL_HEADS.has(tokens[0])) return `${tokens[0]} ...${ending}`;
+        const kept = [];
+        let index = 0;
+        while (tokens[index] !== void 0 && SHELL_PREFIXES.has(tokens[index])) {
+          kept.push(tokens[index]);
+          index += 1;
+        }
+        while (tokens[index] !== void 0 && SHELL_ASSIGNMENT.test(tokens[index])) index += 1;
+        while (tokens[index] !== void 0 && SHELL_WRAPPERS.has(tokens[index])) {
+          kept.push(tokens[index]);
+          index += 1;
+          while (tokens[index] !== void 0 && (SHELL_ASSIGNMENT.test(tokens[index]) || tokens[index].startsWith("-"))) {
+            index += 1;
+          }
+        }
+        if (tokens[index] !== void 0) {
+          kept.push(tokens[index]);
+          index += 1;
+        }
+        const rest = tokens.slice(index).filter((token) => token !== "|&" && !/^(?:\d+)?[<>]|^&>/.test(token));
+        const skeleton = [kept.join(" "), rest.length ? "..." : ""].filter(Boolean).join(" ");
+        return skeleton ? skeleton + ending : ending;
+      }
+      function commandSkeleton(command) {
+        const parts = [];
+        for (const segment of splitShellSegments(String(command || ""))) {
+          const short = abbreviateSegment(segment.text);
+          if (!short) continue;
+          parts.push({ ...segment, short });
+          if (short.endsWith("<<\u2026")) break;
+        }
+        const pieces = [];
+        parts.slice(0, SHELL_SEGMENT_LIMIT).forEach((part, index) => {
+          pieces.push(part.short);
+          if (index < parts.length - 1) pieces.push(SHELL_JOINS[part.separator] || "; ");
+          else if (part.separator === "&") pieces.push(" &");
+        });
+        if (parts.length > SHELL_SEGMENT_LIMIT) pieces.push(" \u2026");
+        return pieces.join("");
+      }
+      function commandHintCandidates(command) {
+        const text = String(command || "").trim();
+        if (!text) return [];
+        const candidates = [];
+        if (!/[\r\n]/.test(text) && text.length <= FULL_COMMAND_LIMIT) candidates.push(text);
+        const skeleton = commandSkeleton(text);
+        if (skeleton && !candidates.includes(skeleton)) candidates.push(skeleton);
+        return candidates;
+      }
+      function toolFileTargets(update, cwd = "") {
+        const input = toolInputObject(update) || {};
+        const text = (value) => typeof value === "string" && value.trim() ? value.trim() : "";
+        const raw = update && update.rawInput;
+        const patchText = typeof input.patchText === "string" ? input.patchText : typeof raw === "string" && /^\s*\*\*\* Begin Patch/.test(raw) ? raw : "";
+        const operations = permissionPatchOperations({ patchText });
+        const notes = operations.map(
+          (operation) => operation.to ? `${operation.path} \u2192 ${operation.to}` : operation.path
+        );
+        let paths = operations.map((operation) => operation.path);
+        if (!paths.length) {
+          paths = (Array.isArray(update && update.content) ? update.content : []).filter((item) => item && item.type === "diff").map((item) => text(item.path));
+        }
+        if (!paths.length) paths = [text(input.filePath) || text(input.path)];
+        if (!paths.length) {
+          paths = (Array.isArray(update && update.locations) ? update.locations : []).map(
+            (location) => text(location && location.path)
+          );
+        }
+        const unique = [...new Set(paths.filter(Boolean))];
+        return {
+          paths: unique.map((path) => displayPath(path, cwd)),
+          notes: notes.length ? notes : unique
+        };
+      }
+      function describeToolStep(card, cwd = "") {
+        const update = card && card.activity || {};
+        if (card && card.subagent) {
+          return { label: "Run sub-agent", hints: [singleLine(subagentLabel(update))].filter(Boolean), title: "" };
+        }
+        const input = toolInputObject(update) || {};
+        const name = typeof update.name === "string" ? update.name.trim() : "";
+        const key = name.toLowerCase();
+        const hint = Object.hasOwn(TOOL_HINTS, key) ? TOOL_HINTS[key] : key ? "name" : KIND_HINTS[update.kind] || "";
+        const notes = [];
+        let label = toolStepLabel(update);
+        let hints = [];
+        if (hint === "command") {
+          const raw = update.rawInput;
+          const command = (typeof raw === "string" && !/^\s*[[{]/.test(raw) ? raw : String(input.command || "")).trim();
+          hints = commandHintCandidates(command);
+          if (singleLine(input.description)) notes.push(singleLine(input.description));
+          if (command) notes.push(command);
+        } else if (hint === "files") {
+          const targets = toolFileTargets(update, cwd);
+          hints = [targets.paths.join(", ")].filter(Boolean);
+          if (targets.paths.length > 1 && label.endsWith(" file")) label += "s";
+          notes.push(...targets.notes);
+        } else if (hint === "pattern") {
+          const pattern = singleLine(input.pattern);
+          if (pattern) {
+            const directory = displayPath(input.path, cwd);
+            hints = [directory && directory !== "." ? `${pattern} in ${directory}` : pattern];
+          }
+        } else if (hint === "directory") {
+          hints = [displayPath(input.path, cwd) || "."];
+        } else if (hint === "url") {
+          hints = [singleLine(input.url) || singleLine(input.query) || singleLine(input.pattern)].filter(
+            Boolean
+          );
+        } else if (hint === "query") {
+          hints = [singleLine(input.query)].filter(Boolean);
+        } else if (hint === "question") {
+          const first = Array.isArray(input.questions) ? input.questions[0] : null;
+          hints = [
+            singleLine(first && typeof first === "object" ? first.question || first.header : first)
+          ].filter(Boolean);
+        } else if (hint === "skill") {
+          hints = [singleLine(input.name)].filter(Boolean);
+        } else if (hint === "lsp") {
+          hints = [[singleLine(input.action), displayPath(input.filePath, cwd)].filter(Boolean).join(" ")].filter(
+            Boolean
+          );
+        } else if (hint === "todos") {
+          const todos = Array.isArray(input.todos) ? input.todos : [];
+          const done = todos.filter((todo) => todo && todo.status === "completed").length;
+          if (todos.length) hints = [`${done} of ${todos.length} done`];
+        } else if (hint === "name") {
+          hints = [name];
+        }
+        if (!notes.length) {
+          const args = toolInputText(update);
+          if (args && args !== "{}") {
+            notes.push(args.length > TOOL_HINT_TOOLTIP_LIMIT ? `${args.slice(0, TOOL_HINT_TOOLTIP_LIMIT)}
+\u2026` : args);
+          }
+        }
+        return { label, hints, title: notes.join("\n") };
+      }
       function noTextAnswer(stopReason) {
         switch (stopReason) {
           case "cancelled":
@@ -616,6 +906,11 @@ ${after}`);
         scanThoughtCaption,
         toolActivityPurpose,
         describeToolAction,
+        toolStepLabel,
+        displayPath,
+        commandSkeleton,
+        commandHintCandidates,
+        describeToolStep,
         noTextAnswer,
         turnOutcomeNotice,
         nativeImages
@@ -1377,7 +1672,10 @@ ${after}`);
             case "session": {
               const previousId = state.sessionId;
               state.sessionId = message.sessionId || null;
-              if (message.cwd) state.cwd = message.cwd;
+              if (message.cwd && message.cwd !== state.cwd) {
+                state.cwd = message.cwd;
+                tx.ops.push({ type: "refreshToolRows" });
+              }
               if (previousId && previousId !== state.sessionId) {
                 state.smartReviews.clear();
                 tx.ops.push({ type: "clearSmartReviews" });
@@ -3662,6 +3960,7 @@ ${after}`);
         toolContentText,
         summarizeTools,
         describeToolAction,
+        describeToolStep,
         noTextAnswer
       } = require_tool_metadata();
       var { syncBackgroundPulse } = require_header_view();
@@ -3759,10 +4058,21 @@ ${after}`);
         const submissionNodes = /* @__PURE__ */ new Map();
         const pendingFolds = /* @__PURE__ */ new Map();
         const thoughtLayouts = /* @__PURE__ */ new WeakMap();
-        const thoughtMeasure = typeof ResizeObserver === "function" ? document.createElement("canvas").getContext("2d") : null;
-        const thoughtResize = thoughtMeasure ? new ResizeObserver((entries) => {
+        const textMeasure = typeof ResizeObserver === "function" ? document.createElement("canvas").getContext("2d") : null;
+        const thoughtResize = textMeasure ? new ResizeObserver((entries) => {
           syncThoughtLayouts(entries.map(({ target }) => thoughtLayouts.get(target)));
         }) : null;
+        const fittedHints = /* @__PURE__ */ new Set();
+        const UNMEASURED_HINT_WIDTH = 220;
+        let hintWidth = -1;
+        if (textMeasure && messagesEl) {
+          new ResizeObserver(([entry]) => {
+            const width = entry ? Math.round(entry.contentRect.width) : hintWidth;
+            if (width === hintWidth) return;
+            hintWidth = width;
+            refitAllToolHints();
+          }).observe(messagesEl);
+        }
         function assignAcpAnchor(node, prefix = "block") {
           if (!activeNativeMessageId && !node.dataset.anchorId) {
             node.dataset.anchorId = `${prefix}-${++anchorSeq}`;
@@ -4071,7 +4381,7 @@ ${after}`);
           syncThoughtLayouts([thought]);
         }
         function measureThoughtLayout(thought) {
-          if (!thought || !thoughtMeasure) return null;
+          if (!thought || !textMeasure) return null;
           const text = thought.text.trim();
           const singleLine = text && !/[\r\n]/.test(text);
           if (!singleLine) return { thought, compact: false, label: text };
@@ -4081,8 +4391,8 @@ ${after}`);
           const heading = singleLine && /^#{1,6}\s+(.+?)(?:\s+#+)?$/.exec(text);
           const bold = singleLine && /^(?:\*\*([^*]+)\*\*|__([^_]+)__)$/.exec(text);
           const label = heading?.[1] || bold?.[1] || bold?.[2] || text;
-          thoughtMeasure.font = getComputedStyle(thought.body).font;
-          return { thought, compact: thoughtMeasure.measureText(label).width <= width - 16, label };
+          textMeasure.font = getComputedStyle(thought.body).font;
+          return { thought, compact: textMeasure.measureText(label).width <= width - 16, label };
         }
         function applyThoughtLayout({ thought, compact, label }) {
           if (compact !== thought.compact) {
@@ -4331,6 +4641,31 @@ ${after}`);
           syncTurnSteps();
           return group;
         }
+        function chooseToolHint(group) {
+          const hints = group.hints || [];
+          if (hints.length <= 1) return hints[0] || "";
+          const nameEl = group.nameEl;
+          const measurable = textMeasure && !isLayoutHidden(nameEl) && nameEl.clientWidth > 0;
+          if (!textMeasure) return hints[hints.length - 1];
+          const width = measurable ? nameEl.clientWidth - 1 : UNMEASURED_HINT_WIDTH;
+          textMeasure.font = getComputedStyle(nameEl).font;
+          return hints.find((hint) => textMeasure.measureText(hint).width <= width) || hints[hints.length - 1];
+        }
+        function refitToolHints(groups) {
+          const plans = [];
+          for (const group of groups) {
+            if ((group.hints || []).length > 1) plans.push({ group, text: chooseToolHint(group) });
+          }
+          for (const { group, text } of plans) {
+            if (group.nameEl.textContent !== text) group.nameEl.textContent = text;
+          }
+        }
+        function refitAllToolHints() {
+          for (const group of [...fittedHints]) {
+            if (!group.details.isConnected) fittedHints.delete(group);
+          }
+          refitToolHints(fittedHints);
+        }
         function syncToolGroup(group) {
           if (!group || group.cards.length === 0) return;
           if (initialRender) {
@@ -4339,11 +4674,19 @@ ${after}`);
           }
           const count = group.cards.length;
           if (count === 1) {
-            const summary = summarizeTools(group.cards, store.state.cwd || "");
-            group.kindEl.textContent = summary.metrics.length === 1 ? summary.metrics[0] : summary.label;
-            const name = group.cards[0].nameEl.textContent || "";
+            const step = describeToolStep(group.cards[0], store.state.cwd || "");
+            group.kindEl.textContent = step.label;
             group.nameEl.classList.remove("step-metrics");
-            group.nameEl.textContent = /^(other|tool)$/i.test(name) ? "" : name;
+            group.nameEl.title = step.title || "";
+            group.hints = step.hints;
+            if (step.hints.length > 1) {
+              fittedHints.add(group);
+              refitToolHints([group]);
+            } else {
+              fittedHints.delete(group);
+              const hint = step.hints[0] || "";
+              if (group.nameEl.textContent !== hint) group.nameEl.textContent = hint;
+            }
           } else {
             renderStepSummary(group.kindEl, group.nameEl, group.cards);
           }
@@ -4506,6 +4849,7 @@ ${after}`);
           }
           if (card.background || visible) separateStandalone(card, Boolean(card.background));
           else if (wasStandalone) restoreStandaloneSteps(card, changed);
+          if (changed && (group.hints || []).length > 1) refitToolHints([group]);
         }
         function syncBackgroundCard(card) {
           const run = store.state.backgroundRuns.get(card.entry.dataset.toolCallId);
@@ -4925,6 +5269,9 @@ ${after}`);
         document.addEventListener("toggle", (event) => {
           if (typeof HTMLDetailsElement !== "undefined" && event.target instanceof HTMLDetailsElement) {
             addCollapseControl(event.target);
+            if (event.target.open) {
+              refitToolHints([...fittedHints].filter((group) => event.target.contains(group.details)));
+            }
           }
         }, true);
         new window.MutationObserver(() => {
@@ -5069,6 +5416,9 @@ ${after}`);
             case "upsertTool":
               upsertTool(op.update, op.turnId);
               break;
+            case "refreshToolRows":
+              for (const card of toolCards.values()) syncToolGroup(card.group);
+              break;
             case "plan":
               renderPlan(op.entries, op.turnId);
               break;
@@ -5194,6 +5544,7 @@ ${after}`);
             placeholder.replaceWith(messagesEl);
           }
           syncThoughtLayouts([...batch.thoughts]);
+          refitAllToolHints();
         }
         function resolveActionTarget(targetRef) {
           if (!targetRef) return null;

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test, expect } = require('./fixture');
 const tool = (chat, id, background = false) => chat.update({ sessionUpdate: 'tool_call', toolCallId: id,
-  title: 'shell', kind: 'execute', status: 'completed', rawInput: { command: `echo ${id}`, background },
+  name: 'shell', title: 'shell', kind: 'execute', status: 'completed', rawInput: { command: `echo ${id}`, background },
   ...(background ? { background: { id: `sh_${id}`, toolCallId: id, status: 'unknown' } } : {}),
   content: [{ type: 'content', content: { type: 'text', text: `Result ${id}` } }],
 });
@@ -32,8 +32,8 @@ test('active background cards stay in place and completed commands rejoin ordina
   await expect(page.locator('#send')).toBeVisible();
   await expect(page.locator('#stop')).toBeHidden();
   await expect(page.locator('#header button')).toHaveCount(2); // Existing Artifacts and jump only.
-  await expect(card(page, 'one').locator('summary > .kind')).toHaveText('Ran 1 command');
-  await expect(card(page, 'one').locator('summary > .name')).toHaveText('shell');
+  await expect(card(page, 'one').locator('summary > .kind')).toHaveText('Run command');
+  await expect(card(page, 'one').locator('summary > .name')).toHaveText('echo one');
   await expect(card(page, 'one').locator('summary > .status')).toHaveText('in background');
   await card(page, 'one').locator('summary').click();
   await expect(card(page, 'one')).toHaveAttribute('open', '');
@@ -43,7 +43,7 @@ test('active background cards stay in place and completed commands rejoin ordina
   await expect(page.locator('.background-task')).toHaveCount(0);
   await expect(page.locator('.turn-steps')).toHaveCount(1);
   await expect(page.locator('.turn-steps > summary > .kind')).toHaveText('5 steps');
-  await expect(card(page, 'one').locator('summary > .kind')).toHaveText('Ran 1 command');
+  await expect(card(page, 'one').locator('summary > .kind')).toHaveText('Run command');
   await expect(card(page, 'one').locator('summary > .status')).toHaveText('done');
   expect(await page.locator('.tool-entry').evaluateAll((nodes) => nodes.map((node) => node.dataset.toolCallId)))
     .toEqual(['before', 'one', 'between', 'two', 'after']);
@@ -196,7 +196,7 @@ test('completed background replay is ordinary collapsible work and retains exact
   await chat.send({ type: 'turnEnd', stopReason: 'end_turn' });
   await expect(page.locator('.background-task')).toHaveCount(0);
   await expect(page.locator('.turn-steps')).toHaveCount(1);
-  await expect(card(page, 'old').locator('summary > .kind')).toHaveText('Ran 1 command');
+  await expect(card(page, 'old').locator('summary > .kind')).toHaveText('Run command');
   await expect(card(page, 'old').locator('summary > .status')).toHaveText('done');
   await expect(card(page, 'old').locator('summary > .background-stop')).toHaveCount(0);
   // The turn settled: the block starts collapsed and behaves as ordinary history.
@@ -237,7 +237,8 @@ test('background failure uses ordinary failed command styling instead of claimin
   await chat.send({ type: 'background', runs: [{ id: 'sh_fail', toolCallId: 'fail', status: 'exited', exit: 7, output: 'Command failed' }] });
   await expect(card(page, 'fail').locator('summary > .status')).toHaveText('failed');
   await expect(card(page, 'fail').locator('summary > .status')).toHaveClass('status failed');
-  await expect(card(page, 'fail').locator('summary > .kind')).not.toHaveText('Ran 1 command');
+  // The caption names the action and never claims it ran; the status does.
+  await expect(card(page, 'fail').locator('summary > .kind')).toHaveText('Run command');
   await expect(page.locator('.turn-steps .tool-entry')).toHaveCount(1);
   await expect(page.locator('.background-task')).toHaveCount(0);
 });
@@ -279,7 +280,7 @@ test('working and attention outrank background; reduced motion keeps a static gr
 });
 
 test('native replay and repeated updates preserve one background card and live output', async ({ page, chat }) => {
-  const update = { toolCallId: 'one', kind: 'execute', title: 'shell', status: 'completed',
+  const update = { toolCallId: 'one', name: 'shell', kind: 'execute', title: 'shell', status: 'completed',
     rawInput: { command: 'echo one', background: true }, background: { id: 'sh_one', toolCallId: 'one' } };
   const message = { id: 'answer', type: 'assistant', time: { created: 1, completed: 2 }, content: [{ type: 'tool', update }] };
   await chat.send({ type: 'transcript', messages: [message] });

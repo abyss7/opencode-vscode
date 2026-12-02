@@ -32,6 +32,7 @@ const {
   toolContentText,
   summarizeTools,
   describeToolAction,
+  describeToolStep,
   noTextAnswer,
 } = require('./tool-metadata');
 const { syncBackgroundPulse } = require('./header-view');
@@ -144,15 +145,34 @@ function createTranscriptRenderer({
   const submissionNodes = new Map();
   const pendingFolds = new Map();
 
-  // Single-line compact thought measurement
+  // Single-line compact thought measurement, shared with step-row hints.
   const thoughtLayouts = new WeakMap();
-  const thoughtMeasure =
+  const textMeasure =
     typeof ResizeObserver === 'function' ? document.createElement('canvas').getContext('2d') : null;
-  const thoughtResize = thoughtMeasure
+  const thoughtResize = textMeasure
     ? new ResizeObserver((entries) => {
         syncThoughtLayouts(entries.map(({ target }) => thoughtLayouts.get(target)));
       })
     : null;
+
+  // Step rows whose hint has a shorter alternative (a whole command, then its
+  // skeleton). The first candidate that fits the hint slot is shown, and the
+  // rows are measured again whenever the transcript or a disclosure resizes.
+  const fittedHints = new Set();
+  // Width assumed for a row that cannot be measured yet (a folded steps block
+  // or a hidden tab): a short command is shown whole until the row is visible.
+  const UNMEASURED_HINT_WIDTH = 220;
+  let hintWidth = -1;
+  if (textMeasure && messagesEl) {
+    new ResizeObserver(([entry]) => {
+      // The transcript grows in height with every streamed delta; only a new
+      // width changes what a hint slot can hold.
+      const width = entry ? Math.round(entry.contentRect.width) : hintWidth;
+      if (width === hintWidth) return;
+      hintWidth = width;
+      refitAllToolHints();
+    }).observe(messagesEl);
+  }
 
   function assignAcpAnchor(node, prefix = 'block') {
     if (!activeNativeMessageId && !node.dataset.anchorId) {
@@ -518,7 +538,7 @@ function createTranscriptRenderer({
   }
 
   function measureThoughtLayout(thought) {
-    if (!thought || !thoughtMeasure) return null;
+    if (!thought || !textMeasure) return null;
     const text = thought.text.trim();
     const singleLine = text && !/[\r\n]/.test(text);
     // Multiline thoughts never use compact mode, even while hidden. No geometry
@@ -531,8 +551,8 @@ function createTranscriptRenderer({
     const heading = singleLine && /^#{1,6}\s+(.+?)(?:\s+#+)?$/.exec(text);
     const bold = singleLine && /^(?:\*\*([^*]+)\*\*|__([^_]+)__)$/.exec(text);
     const label = heading?.[1] || bold?.[1] || bold?.[2] || text;
-    thoughtMeasure.font = getComputedStyle(thought.body).font;
-    return { thought, compact: thoughtMeasure.measureText(label).width <= width - 16, label };
+    textMeasure.font = getComputedStyle(thought.body).font;
+    return { thought, compact: textMeasure.measureText(label).width <= width - 16, label };
   }
 
   function applyThoughtLayout({ thought, compact, label }) {
@@ -812,6 +832,40 @@ function createTranscriptRenderer({
     return group;
   }
 
+  /**
+   * The hint a step row shows: the first candidate whose text fits the hint
+   * slot. Reads geometry only, so many rows can be chosen before any write.
+   */
+  function chooseToolHint(group) {
+    const hints = group.hints || [];
+    if (hints.length <= 1) return hints[0] || '';
+    const nameEl = group.nameEl;
+    const measurable = textMeasure && !isLayoutHidden(nameEl) && nameEl.clientWidth > 0;
+    if (!textMeasure) return hints[hints.length - 1];
+    const width = measurable ? nameEl.clientWidth - 1 : UNMEASURED_HINT_WIDTH;
+    textMeasure.font = getComputedStyle(nameEl).font;
+    return hints.find((hint) => textMeasure.measureText(hint).width <= width) || hints[hints.length - 1];
+  }
+
+  function refitToolHints(groups) {
+    // Every geometry read precedes every DOM write: never alternate layout
+    // and mutation, also when many rows are revealed together.
+    const plans = [];
+    for (const group of groups) {
+      if ((group.hints || []).length > 1) plans.push({ group, text: chooseToolHint(group) });
+    }
+    for (const { group, text } of plans) {
+      if (group.nameEl.textContent !== text) group.nameEl.textContent = text;
+    }
+  }
+
+  function refitAllToolHints() {
+    for (const group of [...fittedHints]) {
+      if (!group.details.isConnected) fittedHints.delete(group);
+    }
+    refitToolHints(fittedHints);
+  }
+
   function syncToolGroup(group) {
     if (!group || group.cards.length === 0) return;
     if (initialRender) {
@@ -820,11 +874,21 @@ function createTranscriptRenderer({
     }
     const count = group.cards.length;
     if (count === 1) {
-      const summary = summarizeTools(group.cards, store.state.cwd || '');
-      group.kindEl.textContent = summary.metrics.length === 1 ? summary.metrics[0] : summary.label;
-      const name = group.cards[0].nameEl.textContent || '';
+      // A step is captioned by what it does, the same while it runs and after
+      // it ended; the hint is the command or the files it works on.
+      const step = describeToolStep(group.cards[0], store.state.cwd || '');
+      group.kindEl.textContent = step.label;
       group.nameEl.classList.remove('step-metrics');
-      group.nameEl.textContent = /^(other|tool)$/i.test(name) ? '' : name;
+      group.nameEl.title = step.title || '';
+      group.hints = step.hints;
+      if (step.hints.length > 1) {
+        fittedHints.add(group);
+        refitToolHints([group]);
+      } else {
+        fittedHints.delete(group);
+        const hint = step.hints[0] || '';
+        if (group.nameEl.textContent !== hint) group.nameEl.textContent = hint;
+      }
     } else {
       renderStepSummary(group.kindEl, group.nameEl, group.cards);
     }
@@ -1010,6 +1074,9 @@ function createTranscriptRenderer({
     }
     if (card.background || visible) separateStandalone(card, Boolean(card.background));
     else if (wasStandalone) restoreStandaloneSteps(card, changed);
+    // The progress bar replaces the hint and reshapes the strip: choose the
+    // hint again once its slot returns.
+    if (changed && (group.hints || []).length > 1) refitToolHints([group]);
   }
 
   function syncBackgroundCard(card) {
@@ -1493,6 +1560,10 @@ function createTranscriptRenderer({
   document.addEventListener('toggle', (event) => {
     if (typeof HTMLDetailsElement !== 'undefined' && event.target instanceof HTMLDetailsElement) {
       addCollapseControl(event.target);
+      // Rows revealed by the disclosure can be measured now.
+      if (event.target.open) {
+        refitToolHints([...fittedHints].filter((group) => event.target.contains(group.details)));
+      }
     }
   }, true);
 
@@ -1648,6 +1719,11 @@ function createTranscriptRenderer({
       case 'upsertTool':
         upsertTool(op.update, op.turnId);
         break;
+      case 'refreshToolRows':
+        // The session directory arrived or changed: file hints are relative
+        // to it. Every card owns its group, so cards enumerate the rows.
+        for (const card of toolCards.values()) syncToolGroup(card.group);
+        break;
       case 'plan':
         renderPlan(op.entries, op.turnId);
         break;
@@ -1784,6 +1860,8 @@ function createTranscriptRenderer({
       placeholder.replaceWith(messagesEl);
     }
     syncThoughtLayouts([...batch.thoughts]);
+    // The snapshot was built off-document; its rows had no width to fit.
+    refitAllToolHints();
   }
 
   function resolveActionTarget(targetRef) {

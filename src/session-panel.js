@@ -424,6 +424,14 @@ class SessionPanel {
       });
 
       if (this.sessionId) {
+        // The session is announced before its history is loaded: step rows name
+        // files relative to its directory and must not be drawn without it.
+        this._post({
+          type: 'session',
+          sessionId: this.sessionId,
+          cwd: this.cwd,
+          loaded: false,
+        });
         await client.loadSession(this.sessionId);
         if (this._disposed) return;
         this._post({
