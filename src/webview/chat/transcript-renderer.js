@@ -35,6 +35,7 @@ const {
   describeToolStep,
   noTextAnswer,
 } = require('./tool-metadata');
+const { toolCardView, noneView, actionButton } = require('./tool-cards');
 const { syncBackgroundPulse } = require('./header-view');
 
 const INPUT_STATUS_LABELS = {
@@ -85,27 +86,6 @@ function countBlockSteps(block) {
   return count;
 }
 
-function createToolRow(body, label) {
-  const row = el('div', 'tool-row');
-  row.hidden = true;
-  const labelEl = el('div', 'tool-label', label);
-  const contentEl = el('div', 'tool-content');
-  row.appendChild(labelEl);
-  row.appendChild(contentEl);
-  body.appendChild(row);
-  return { row, contentEl };
-}
-
-function setToolPre(row, text) {
-  let pre = row.contentEl.querySelector('pre');
-  if (!pre) {
-    pre = el('pre');
-    row.contentEl.appendChild(pre);
-  }
-  pre.textContent = text;
-  row.row.hidden = false;
-}
-
 function createTranscriptRenderer({
   store,
   messagesEl,
@@ -144,6 +124,16 @@ function createTranscriptRenderer({
   const nativeUsers = new Map();
   const submissionNodes = new Map();
   const pendingFolds = new Map();
+
+  // What a card view may use to draw (see ./tool-cards).
+  const cardContext = {
+    post: postMessage,
+    artifacts,
+    richText,
+    cwd: () => store.state.cwd || '',
+    nextArtifactId: (prefix) => `${prefix}-${++store.state.artifactSeq}`,
+    scheduleFileChecks,
+  };
 
   // Single-line compact thought measurement, shared with step-row hints.
   const thoughtLayouts = new WeakMap();
@@ -806,10 +796,16 @@ function createTranscriptRenderer({
     const nameEl = el('span', 'name', '');
     const tokensEl = el('span', 'tokens', '');
     const statusEl = el('span', 'status', '');
+    // The tray holds the buttons that belong to the whole step: Stop for a
+    // background command and the card's own actions. It stays visible also
+    // while the card is closed, and takes no space while empty.
+    const actionsEl = el('span', 'strip-actions');
+    actionsEl.hidden = true;
     summary.appendChild(kindEl);
     summary.appendChild(nameEl);
     summary.appendChild(tokensEl);
     summary.appendChild(statusEl);
+    summary.appendChild(actionsEl);
     const body = el('div', 'body');
     details.appendChild(summary);
     details.appendChild(body);
@@ -826,7 +822,7 @@ function createTranscriptRenderer({
       beginIntermediate(turnId).body.appendChild(details);
     }
     details.dataset.turn = turnId || store.state.turnId || '';
-    const group = { details, kindEl, nameEl, tokensEl, statusEl, body, cards: [] };
+    const group = { details, kindEl, nameEl, tokensEl, statusEl, actionsEl, actionKey: '', body, cards: [] };
     toolGroup = group;
     syncTurnSteps();
     return group;
@@ -864,6 +860,25 @@ function createTranscriptRenderer({
       if (!group.details.isConnected) fittedHints.delete(group);
     }
     refitToolHints(fittedHints);
+  }
+
+  /**
+   * Puts the actions of a card into the tray of its step row. A tray is only
+   * rebuilt when the actions change, which is rare compared to updates.
+   */
+  function syncRowActions(card) {
+    const group = card.group;
+    const actions = card.view.actions ? card.view.actions(card, cardContext) : [];
+    const key = actions.map((action) => action.label).join('\n');
+    if (key === group.actionKey) return;
+    group.actionKey = key;
+    for (const element of [...group.actionsEl.querySelectorAll('[data-card-action]')]) element.remove();
+    for (const action of actions) group.actionsEl.appendChild(actionButton(action));
+    syncTray(group);
+  }
+
+  function syncTray(group) {
+    group.actionsEl.hidden = ![...group.actionsEl.children].some((element) => !element.hidden);
   }
 
   function syncToolGroup(group) {
@@ -1105,7 +1120,7 @@ function createTranscriptRenderer({
         syncBackgroundCard(card);
         postMessage({ type: 'stopBackground', toolCallId: card.entry.dataset.toolCallId });
       });
-      card.group.details.querySelector('summary').appendChild(button);
+      card.group.actionsEl.appendChild(button);
       card.stopBackground = button;
       card.backgroundError = el('div', 'background-error');
       card.backgroundError.setAttribute('role', 'alert');
@@ -1117,14 +1132,10 @@ function createTranscriptRenderer({
       card.stopBackground.title = status === 'stopping' ? 'Stopping…' : 'Stop background task';
       card.backgroundError.textContent = card.stopError || run?.error || '';
       card.backgroundError.hidden = !card.backgroundError.textContent;
+      syncTray(card.group);
     }
-    if (typeof run?.output === 'string' && card.rows.output) {
-      const text = run.output + (run.truncated ? '\n… Output truncated' : '');
-      if (card.rows.output.contentEl.textContent !== text) {
-        card.rows.output.contentEl.replaceChildren();
-        setToolPre(card.rows.output, text);
-        card.backgroundOutput = text;
-      }
+    if (typeof run?.output === 'string' && card.view.output) {
+      card.view.output(card, run.output + (run.truncated ? '\n… Output truncated' : ''));
       card.body.hidden = false;
     }
     if (finished) {
@@ -1175,6 +1186,8 @@ function createTranscriptRenderer({
     entry.appendChild(body);
     group.body.appendChild(entry);
 
+    // The view is chosen once: a call keeps the layout of its card for good.
+    const view = subagent ? noneView : toolCardView(update);
     const card = {
       group,
       entry,
@@ -1184,6 +1197,7 @@ function createTranscriptRenderer({
       statusEl,
       body,
       subagent,
+      view,
       kind: subagent ? 'sub-agent' : update.kind || 'tool',
       labelText,
       statusValue: null,
@@ -1191,14 +1205,8 @@ function createTranscriptRenderer({
       tokens: 0,
       inputText: '',
       outputText: '',
-      rows: subagent
-        ? {}
-        : {
-            input: createToolRow(body, 'IN'),
-            output: createToolRow(body, 'OUT'),
-            files: createToolRow(body, 'FILES'),
-          },
     };
+    view.mount(card, cardContext);
     group.cards.push(card);
     toolCards.set(update.toolCallId, card);
     permissionsView.reattachForTool(card);
@@ -1207,73 +1215,16 @@ function createTranscriptRenderer({
     return card;
   }
 
-  function renderLocations(card, locations) {
-    const row = card.rows.files;
-    if (!row || !Array.isArray(locations) || locations.length === 0) return;
-    let list = row.contentEl.querySelector('ul');
-    if (!list) {
-      list = el('ul', 'locations');
-      row.contentEl.appendChild(list);
-    }
-    list.replaceChildren();
-    for (const location of locations) {
-      if (location && location.path) {
-        const line = Number(location.line) || null;
-        const label = line ? `${location.path}:${line}` : location.path;
-        const item = el('li');
-        const link = el('span', 'file-ref', label);
-        link.title = label;
-        link.dataset.file = location.path;
-        if (line) link.dataset.line = String(line);
-        item.appendChild(link);
-        list.appendChild(item);
-      }
-    }
-    row.row.hidden = list.children.length === 0;
-    scheduleFileChecks();
-  }
-
+  /**
+   * Fills a card for an update and keeps the token estimate of its row. The
+   * estimate always comes from the call's whole input and output, whatever a
+   * view chooses to show of them.
+   */
   function renderToolContent(card, update) {
-    const input = toolInputText(update);
-    if (input && card.rows.input) {
-      card.inputText = input;
-      setToolPre(card.rows.input, input);
-    }
-    if (card.rows.output && (Array.isArray(update.content) || update.rawOutput !== undefined)) {
-      card.outputText = toolContentText(update);
-      card.rows.output.row.hidden = !richText.renderToolResult(
-        card.rows.output.contentEl,
-        update,
-        postMessage
-      );
-      const diffItems = (update.content || []).filter(
-        (item) => item?.type === 'diff' && typeof item.newText === 'string'
-      );
-      for (const [index, block] of [...card.rows.output.contentEl.querySelectorAll('.tool-diff')].entries()) {
-        artifacts.offer(
-          {
-            ...diffItems[index],
-            id: `diff-${++store.state.artifactSeq}`,
-            title: diffItems[index].path || 'Diff',
-            kind: 'diff',
-            origin: { toolCallId: update.toolCallId },
-          },
-          block
-        );
-      }
-      for (const block of card.rows.output.contentEl.querySelectorAll('.tool-image')) {
-        artifacts.offer(
-          {
-            id: `image-${++store.state.artifactSeq}`,
-            title: 'Tool image',
-            kind: 'image',
-            dataUrl: block.querySelector('img').src,
-            origin: { toolCallId: update.toolCallId },
-          },
-          block
-        );
-      }
-    }
+    card.view.render(card, update, cardContext);
+    const hasResult = Array.isArray(update.content) || update.rawOutput !== undefined;
+    card.inputText = card.subagent ? '' : toolInputText(update);
+    card.outputText = card.subagent || !hasResult ? '' : toolContentText(update);
     card.tokens = estimateTokens(card.inputText) + estimateTokens(card.outputText);
     card.tokensEl.textContent = formatTokens(card.tokens);
     card.tokensEl.title = card.tokens ? 'Estimated tokens for this operation' : '';
@@ -1322,12 +1273,10 @@ function createTranscriptRenderer({
       card.statusEl.textContent = toolStatusLabel(update.status);
       card.statusEl.className = 'status ' + update.status;
     }
-    renderLocations(card, update.locations);
     renderToolContent(card, update);
     permissionsView.restorePermissionRejection(card);
-    if (!card.subagent) {
-      card.body.hidden = !Object.values(card.rows).some((row) => !row.row.hidden);
-    }
+    card.body.hidden = card.view.isEmpty(card);
+    syncRowActions(card);
     syncToolGroup(card.group);
     syncBackgroundCard(card);
     syncCommandProgress(card);

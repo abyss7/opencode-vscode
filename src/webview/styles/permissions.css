@@ -39,7 +39,7 @@
 .permission-file-path { font-family: var(--oc-mono); }
 .permission-file .permission-preview { margin: 6px 0 0 16px; }
 .permission-file .tool-diff { margin: 0; border-radius: 6px; overflow: hidden; }
-.permission-file .result-toolbar strong { display: none; }
+.permission-file .result-toolbar .diff-path { display: none; }
 .permission-file-action, .permission-directory { color: var(--oc-secondary); }
 .permission-directory { overflow-wrap: anywhere; }
 .permission-preview { margin-top: 8px; }

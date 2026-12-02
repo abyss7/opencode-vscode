@@ -1,6 +1,9 @@
 'use strict';
 
 const { diffLines } = require('diff');
+const { iconButton } = require('./icons');
+const { foldRun, expandRun, STEP } = require('./diff-fold');
+const { displayPath } = require('./display-path');
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -25,58 +28,172 @@ function text(value) {
   return node('pre', 'tool-text', String(value ?? '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').slice(0, 20000));
 }
 
-function diff(item, post) {
-  const before = item.oldText ?? '';
-  const after = item.newText;
-  const block = node('section', 'tool-diff');
-  const toolbar = node('div', 'result-toolbar');
-  toolbar.append(node('strong', '', item.path || 'Diff'), button('Open diff', () => post({
-    type: 'openDiff', path: item.path || 'change.txt', oldText: before, newText: after,
-  })));
-  block.append(toolbar);
-  const changes = before.length + after.length <= 200000
-    ? diffLines(before, after, { timeout: 100, maxEditLength: 5000 }) : null;
-  if (!changes) {
-    block.append(node('p', '', 'Large change — open the full diff in the editor.'));
-    return block;
-  }
+const isDiffItem = (item) =>
+  item?.type === 'diff' && typeof item.newText === 'string' && (item.oldText == null || typeof item.oldText === 'string');
+
+/**
+ * A file's path as a label, named the way the webview names files and with
+ * the original in its tooltip. Paths are not buttons: files are opened by the
+ * card's Open File action.
+ */
+function pathLabel(path, cwd = '') {
+  const label = node('span', 'diff-path', displayPath(path, cwd) || 'Diff');
+  label.title = path;
+  return label;
+}
+
+/**
+ * The rows of a diff. Changed lines are always shown. A run of unchanged
+ * lines keeps three lines next to each change and folds the rest behind a bar
+ * that opens step by step from either edge, or all at once. The ends of a
+ * file keep no context of their own.
+ */
+function diffTable(changes, path) {
   const table = node('table', 'diff-lines');
-  table.setAttribute('aria-label', `Changes in ${item.path || 'file'}`);
-  const body = node('tbody');
+  table.setAttribute('aria-label', `Changes in ${path || 'file'}`);
+  const segments = [];
   let oldLine = 1;
   let newLine = 1;
   for (const change of changes) {
     const lines = change.value.split('\n');
     if (lines.at(-1) === '') lines.pop();
-    const allRows = [];
-    for (const line of lines) {
-      const row = node('tr', change.added ? 'added' : change.removed ? 'removed' : 'context');
-      row.dataset.oldLine = change.added ? '' : String(oldLine);
-      row.dataset.newLine = change.removed ? '' : String(newLine);
-      row.append(node('td', 'line-number', change.added ? '' : oldLine++),
-        node('td', 'line-number', change.removed ? '' : newLine++),
-        node('td', 'diff-sign', change.added ? '+' : change.removed ? '−' : ' '), node('td', 'diff-code', line));
-      allRows.push(row);
-    }
-    if (!change.added && !change.removed && allRows.length > 12) {
-      const gap = node('tr', 'diff-gap');
-      const cell = node('td');
-      cell.colSpan = 4;
-      cell.append(button(`Show ${allRows.length - 6} unchanged lines`, () => {
-        gap.replaceWith(...allRows.slice(3, -3));
-      }));
-      gap.append(cell);
-      body.append(...allRows.slice(0, 3), gap, ...allRows.slice(-3));
-    } else body.append(...allRows);
+    const kind = change.added ? 'added' : change.removed ? 'removed' : 'context';
+    segments.push({ kind, lines, oldStart: oldLine, newStart: newLine });
+    if (kind !== 'added') oldLine += lines.length;
+    if (kind !== 'removed') newLine += lines.length;
   }
-  table.append(body);
+  const row = (segment, index) => {
+    const { kind } = segment;
+    const element = node('tr', kind);
+    element.dataset.oldLine = kind === 'added' ? '' : String(segment.oldStart + index);
+    element.dataset.newLine = kind === 'removed' ? '' : String(segment.newStart + index);
+    element.append(
+      node('td', 'line-number', kind === 'added' ? '' : segment.oldStart + index),
+      node('td', 'line-number', kind === 'removed' ? '' : segment.newStart + index),
+      node('td', 'diff-sign', kind === 'added' ? '+' : kind === 'removed' ? '−' : ' '),
+      node('td', 'diff-code', segment.lines[index])
+    );
+    return element;
+  };
+  // The bar replaces the hidden lines. Each click opens the run and the run
+  // is drawn again, so the bar always names what is still hidden. An edge
+  // offers only the arrow that opens towards it: nothing can appear above a
+  // block at the top of the file, nor below one at its end.
+  const foldBar = (run, redraw) => {
+    const bar = node('tr', 'diff-gap');
+    const cell = node('td');
+    cell.colSpan = 4;
+    // The controls stay in the middle of what is visible, however far the
+    // table is scrolled sideways (see .diff-fold-anchor).
+    const anchor = node('div', 'diff-fold-anchor');
+    const tools = node('div', 'diff-fold');
+    tools.setAttribute('role', 'group');
+    const open = (direction) => () => { expandRun(run, direction); redraw(); };
+    const step = Math.min(STEP, run.hidden);
+    if (run.head) {
+      tools.append(iconButton('expandMore', `Expand ${step} lines down`, open('down'), { className: 'icon-action fold-step' }));
+    }
+    tools.append(iconButton('unfoldMore', `Expand all ${run.hidden} hidden lines`, open('all'), { className: 'icon-action fold-all', count: run.hidden }));
+    if (run.tail) {
+      tools.append(iconButton('expandLess', `Expand ${step} lines up`, open('up'), { className: 'icon-action fold-step' }));
+    }
+    anchor.append(tools);
+    cell.append(anchor);
+    bar.append(cell);
+    return bar;
+  };
+  const contextRun = (segment, before, after) => {
+    const body = node('tbody', 'diff-run');
+    const run = foldRun(segment.lines.length, { before, after });
+    const draw = () => {
+      const rows = [];
+      for (let line = 0; line < run.head; line += 1) rows.push(row(segment, line));
+      if (run.hidden) rows.push(foldBar(run, draw));
+      for (let line = run.length - run.tail; line < run.length; line += 1) rows.push(row(segment, line));
+      body.replaceChildren(...rows);
+    };
+    draw();
+    return body;
+  };
+  // Whether a change precedes and follows each run of unchanged lines, in
+  // one pass each: a file may hold thousands of small changes.
+  const beforeChange = [];
+  const afterChange = [];
+  let changed = false;
+  for (const segment of segments) {
+    beforeChange.push(changed);
+    changed ||= segment.kind !== 'context';
+  }
+  changed = false;
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    afterChange[index] = changed;
+    changed ||= segments[index].kind !== 'context';
+  }
+  for (const [index, segment] of segments.entries()) {
+    if (segment.kind !== 'context') {
+      const body = node('tbody');
+      body.append(...segment.lines.map((_, line) => row(segment, line)));
+      table.append(body);
+      continue;
+    }
+    table.append(contextRun(segment, beforeChange[index], afterChange[index]));
+  }
+  const first = segments.find((segment) => segment.kind !== 'context');
+  return { table, firstChangeLine: first ? (first.kind === 'added' ? first.newStart : first.oldStart) : 1 };
+}
+
+/**
+ * One changed file: a header with the path and the file's actions, then its
+ * rows.
+ *
+ * `actions` describes the header's buttons, so a caller that draws the header
+ * elsewhere (the step row of a card that changed a single file) can place
+ * them itself; `addAction` puts one more into the header.
+ */
+function createDiff(item, options = {}) {
+  const post = options.post || (() => {});
+  const before = item.oldText ?? '';
+  const after = item.newText;
+  const path = typeof item.path === 'string' ? item.path : '';
+  const block = node('section', 'tool-diff');
+  const actions = [];
+  const buttons = node('span', 'result-actions');
+  const addAction = (action) => {
+    actions.push(action);
+    buttons.append(iconButton(action.icon, action.label, action.run));
+  };
+  // Open File leads to the first changed line, which the rows decide.
+  let firstChangeLine = 1;
+  addAction({
+    icon: 'difference',
+    label: 'Open diff',
+    run: () => post({ type: 'openDiff', path: path || 'change.txt', oldText: before, newText: after }),
+  });
+  addAction({
+    icon: 'openInNew',
+    label: 'Open File',
+    run: () => post({ type: 'openFile', path, line: firstChangeLine }),
+  });
+  if (options.header !== false) {
+    const toolbar = node('div', 'result-toolbar');
+    toolbar.append(pathLabel(path, options.cwd), buttons);
+    block.append(toolbar);
+  }
+  const changes = before.length + after.length <= 200000
+    ? diffLines(before, after, { timeout: 100, maxEditLength: 5000 }) : null;
+  if (!changes) {
+    block.append(node('p', '', 'Large change — open the full diff in the editor.'));
+    return { element: block, actions, addAction };
+  }
+  const { table, firstChangeLine: changed } = diffTable(changes, path);
+  firstChangeLine = changed;
   const scroll = node('div', 'result-scroll');
   scroll.append(table);
   block.append(scroll);
   if (before && !before.endsWith('\n') || after && !after.endsWith('\n')) {
     block.append(node('small', '', 'No newline at end of ' + [before && !before.endsWith('\n') ? 'old file' : '', after && !after.endsWith('\n') ? 'new file' : ''].filter(Boolean).join(' and ')));
   }
-  return block;
+  return { element: block, actions, addAction };
 }
 
 function image(item) {
@@ -160,13 +277,18 @@ function locations(value, post) {
   return list;
 }
 
-function render(root, update, post) {
+/**
+ * Draws whatever a tool returned into `root` and says whether it drew
+ * anything. `options.cwd` makes paths in diff headers relative to the session
+ * directory.
+ */
+function render(root, update, post, options = {}) {
   const result = document.createDocumentFragment();
   for (const item of Array.isArray(update.content) ? update.content : []) {
     if (!item) continue;
     const content = item.type === 'content' ? item.content : item;
-    if (item.type === 'diff' && typeof item.newText === 'string' && (item.oldText == null || typeof item.oldText === 'string')) {
-      result.append(diff(item, post));
+    if (isDiffItem(item)) {
+      result.append(createDiff(item, { post, cwd: options.cwd }).element);
     } else if (content?.type === 'image' && /^image\/(png|jpeg|gif|webp)$/.test(content.mimeType) && typeof content.data === 'string') {
       result.append(image(content));
     } else if (content?.type === 'text') result.append(text(content.text));
@@ -182,4 +304,4 @@ function render(root, update, post) {
   return root.childNodes.length > 0;
 }
 
-module.exports = { render };
+module.exports = { render, createDiff, isDiffItem, pathLabel };

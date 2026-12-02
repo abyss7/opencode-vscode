@@ -10,6 +10,7 @@
 
 const { oneLine, prefixLine } = require('./format');
 const { shortActivityCaption, scanThoughtCaption } = require('../../thought-caption');
+const { displayPath } = require('../display-path');
 
 function toolStatusLabel(status) {
   switch (status) {
@@ -362,17 +363,8 @@ function toolStepLabel(update) {
   return KIND_LABELS[update && update.kind] || 'Run tool';
 }
 
-/**
- * A path as shown in a row: relative to the session directory while inside
- * it, untouched anywhere else. The original stays available for the tooltip.
- */
-function displayPath(value, cwd = '') {
-  const text = singleLine(value);
-  const base = String(cwd || '').replace(/[\\/]+$/, '');
-  if (base && text.startsWith(`${base}/`)) return text.slice(base.length + 1);
-  if (base && text === base) return '.';
-  return text;
-}
+// `displayPath` (../display-path.js) is re-exported for the step rows and the
+// diff headers, which must name a file the same way.
 
 // Reserved words that open a compound command are summarised on their own;
 // the ones that prefix a simple command are kept in front of it.

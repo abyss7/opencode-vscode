@@ -77,6 +77,11 @@ editor tab connected to the shared OpenCode server.
 - Each tool call is captioned by what it does (`Run command`, `Read file`) from the moment it
   starts, with the command or the file path beside it. A command that does not fit is reduced to
   its skeleton (`npm ... | tail ... && echo ...`); the full text stays in the tooltip.
+- An expanded edit shows only the diff of the files it changed. Its actions — open the diff in an
+  editor, or open the file at its first changed line — sit on the step row for a single file, or on
+  each file's header for several. Unchanged lines are folded and unfold 20 lines at a time from
+  whichever edge can open, or all at once; the controls stay centered while the diff scrolls
+  sideways. Other tools keep the generic input and output rows.
 - Reasoning, plans, and tool details are collapsed by default; permission prompts stay visible.
 - Model and mode switching (build/plan) via `session/set_config_option`.
 - Tabs are restored when the VS Code window reloads.

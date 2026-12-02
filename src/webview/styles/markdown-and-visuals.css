@@ -210,6 +210,12 @@
 
 .result-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px; flex-wrap: wrap; }
 .result-toolbar strong { overflow-wrap: anywhere; }
+/* The header of a diff: the file's path and the buttons that act on that
+   file. The path is a label; Open File is what opens it. */
+.result-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.diff-path { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+.tool-content button.icon-action { padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--vscode-foreground); }
+.tool-content button.icon-action:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .18)); }
 .tool-content button { color: var(--vscode-textLink-foreground); background: transparent; border: 1px solid var(--oc-border); border-radius: 3px; padding: 3px 6px; cursor: pointer; }
 .tool-content button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .result-scroll { overflow-x: auto; max-width: 100%; }
@@ -220,6 +226,16 @@
 .diff-lines .added { background: var(--vscode-diffEditor-insertedLineBackground, #3fb95026); }
 .diff-lines .removed { background: var(--vscode-diffEditor-removedLineBackground, #f8514926); }
 .diff-gap { text-align: center; }
+/* A folded run of unchanged lines: a quiet bar across the whole table. Its
+   controls sit in the middle of what is visible: a step button at each edge
+   that can open, and the remaining count, which opens everything. The anchor
+   is as wide as the visible part of the scroll area and sticks to its left
+   edge, so scrolling sideways never carries the controls away. */
+.diff-gap td { padding: 0; background: var(--vscode-editor-inactiveSelectionBackground, rgba(128, 128, 128, .1)); }
+.tool-diff .result-scroll { container-type: inline-size; }
+.diff-fold-anchor { position: sticky; left: 0; display: flex; justify-content: center; width: 100cqw; }
+.diff-fold { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 24px; color: var(--oc-secondary); font-family: var(--oc-mono); font-size: 11px; }
+.diff-fold .fold-all { width: auto; min-width: 0; padding: 0 8px; }
 .result-table { border-collapse: collapse; width: 100%; }
 .result-table td, .result-table th { padding: 5px 8px; border: 1px solid var(--oc-border-soft); text-align: left; white-space: nowrap; }
 .result-table th[aria-sort="ascending"]::after { content: ' ↑'; }

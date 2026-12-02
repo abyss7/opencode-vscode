@@ -33,6 +33,7 @@ const {
   commandSkeleton,
   commandHintCandidates,
 } = require('../src/webview/chat/tool-metadata');
+const { foldRun, expandRun } = require('../src/webview/diff-fold');
 
 // 1. Pure store lifecycle: session -> prompt send -> native snapshot -> turnEnd
 {
@@ -226,6 +227,24 @@ const {
     assert.deepEqual(repeats, [false, false]);
     assert.equal(announced.state.cwd, '/w');
   }
+
+  // Around a change three unchanged lines stay and the rest of a run folds.
+  // The ends of a file keep nothing of their own, and a run too short to gain
+  // anything is shown in full.
+  assert.deepEqual(foldRun(30), { length: 30, head: 3, tail: 3, hidden: 24 });
+  assert.deepEqual(foldRun(8), { length: 8, head: 3, tail: 5, hidden: 0 });
+  assert.deepEqual(foldRun(40, { before: false }), { length: 40, head: 0, tail: 3, hidden: 37 });
+  assert.deepEqual(foldRun(4, { before: false }), { length: 4, head: 0, tail: 4, hidden: 0 });
+  assert.deepEqual(foldRun(10, { after: false }), { length: 10, head: 3, tail: 0, hidden: 7 });
+  // "down" opens the top edge of the hidden part, "up" the bottom edge.
+  const folded = foldRun(40, { before: false });
+  assert.equal(expandRun(folded, 'down'), 20);
+  assert.deepEqual(folded, { length: 40, head: 20, tail: 3, hidden: 17 });
+  assert.equal(expandRun(folded, 'up'), 17);
+  assert.deepEqual(folded, { length: 40, head: 20, tail: 20, hidden: 0 });
+  const whole = foldRun(30);
+  assert.equal(expandRun(whole, 'all'), 24);
+  assert.deepEqual(whole, { length: 30, head: 3, tail: 27, hidden: 0 });
 
   const thought = { text: '```md\n# Ignored\n```\n## Inspecting scroll anchors\n', captionOffset: 0, captionFence: '', caption: '' };
   assert.equal(scanThoughtCaption(thought, false), 'Inspecting scroll anchors');

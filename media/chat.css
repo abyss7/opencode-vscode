@@ -785,10 +785,16 @@ button.delivery-indicator:focus-visible {
 #messages > .standalone-task {
   margin: 10px 0;
 }
-.tool-group.background-task > summary > .background-stop {
+.tool-group > summary > .strip-actions {
   grid-column: 6;
   grid-row: 1;
   align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.tool-group > summary > .strip-actions[hidden] {
+  display: none;
 }
 .tool-group .status.background-state[data-running=true] {
   color: var(--oc-completed);
@@ -813,6 +819,41 @@ button.delivery-indicator:focus-visible {
 .background-stop:disabled {
   opacity: .6;
   cursor: default;
+}
+.icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font: inherit;
+  font-size: 11px;
+  opacity: .8;
+  cursor: pointer;
+}
+.icon-action:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .18));
+  opacity: 1;
+}
+.icon-action:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+.icon-action svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.strip-actions .icon-action {
+  margin: -2.5px 0;
 }
 .background-error {
   color: var(--vscode-errorForeground);
@@ -1104,6 +1145,27 @@ button.delivery-indicator:focus-visible {
   border-radius: 6px;
   background: var(--oc-tool-bg);
 }
+.tool-entry > .body.bare {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.bare .tool-diff {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.bare .tool-diff + .tool-diff {
+  margin-top: 8px;
+}
+.card-pending {
+  padding: 2px 0;
+  color: var(--oc-secondary);
+  font-size: 12px;
+}
+.card-note {
+  margin-bottom: 4px;
+}
 .tool-row {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -1209,7 +1271,7 @@ button.delivery-indicator:focus-visible {
     grid-column: 2 / -1;
     grid-row: 2;
   }
-  .tool-group.background-task > summary > .background-stop {
+  .tool-group > summary > .strip-actions {
     grid-column: 5;
   }
   .tool-group.background-task > summary > .name {
@@ -1229,7 +1291,7 @@ button.delivery-indicator:focus-visible {
   .tool-group.progress-task > summary > .status {
     grid-column: 5;
   }
-  .tool-group.progress-task > summary > .background-stop {
+  .tool-group.progress-task > summary > .strip-actions {
     grid-column: 6;
   }
   .command-progress {
@@ -1300,7 +1362,7 @@ button.delivery-indicator:focus-visible {
   border-radius: 6px;
   overflow: hidden;
 }
-.permission-file .result-toolbar strong {
+.permission-file .result-toolbar .diff-path {
   display: none;
 }
 .permission-file-action,
@@ -1881,6 +1943,32 @@ button.delivery-indicator:focus-visible {
 .result-toolbar strong {
   overflow-wrap: anywhere;
 }
+.result-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.diff-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: .85;
+}
+.tool-content button.icon-action {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vscode-foreground);
+}
+.tool-content button.icon-action:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, .18));
+}
 .tool-content button {
   color: var(--vscode-textLink-foreground);
   background: transparent;
@@ -1926,6 +2014,35 @@ button.delivery-indicator:focus-visible {
 }
 .diff-gap {
   text-align: center;
+}
+.diff-gap td {
+  padding: 0;
+  background: var(--vscode-editor-inactiveSelectionBackground, rgba(128, 128, 128, .1));
+}
+.tool-diff .result-scroll {
+  container-type: inline-size;
+}
+.diff-fold-anchor {
+  position: sticky;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  width: 100cqw;
+}
+.diff-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--oc-secondary);
+  font-family: var(--oc-mono);
+  font-size: 11px;
+}
+.diff-fold .fold-all {
+  width: auto;
+  min-width: 0;
+  padding: 0 8px;
 }
 .result-table {
   border-collapse: collapse;
